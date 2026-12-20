@@ -1,0 +1,902 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>dplayer</title>
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<style>
+  html, body { height: 100%; margin: 0; overflow: hidden; background: #000; }
+  #yt-wrap iframe {
+    position: absolute; top: 50%; left: 50%;
+    width: max(100vw, 177.78vh); height: max(100vh, 56.25vw);
+    transform: translate(-50%, -50%); border: 0;
+  }
+  .btn {
+    background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.12);
+    border-radius: .6rem; padding: .45rem .7rem; font-size: .8rem; transition: background .15s;
+  }
+  .btn:hover { background: rgba(255,255,255,.16); }
+  .btn.active { background: rgba(34,197,94,.25); border-color: rgba(34,197,94,.6); }
+  input[type=range] { accent-color: #22c55e; }
+  summary::-webkit-details-marker { display: none; }
+  #panel::-webkit-scrollbar { width: 6px; }
+  #panel::-webkit-scrollbar-thumb { background: rgba(255,255,255,.15); border-radius: 3px; }
+  body.hide-cursor { cursor: none; }
+</style>
+</head>
+<body class="text-zinc-200 font-sans select-none">
+
+<!-- Background video (YouTube) -->
+<div id="yt-wrap" class="fixed inset-0 overflow-hidden pointer-events-none hidden"><div id="yt-player"></div></div>
+
+<!-- Visualizer -->
+<div id="stage" class="fixed inset-0 pointer-events-none origin-center">
+  <canvas id="cv" class="absolute inset-0 w-full h-full"></canvas>
+  <canvas id="glow" class="absolute inset-0 w-full h-full" style="mix-blend-mode:screen"></canvas>
+</div>
+
+<!-- Beat flashes -->
+<div id="flashes" class="fixed inset-0 pointer-events-none" style="mix-blend-mode:screen">
+  <div data-band="kick" class="absolute inset-0 opacity-0"></div>
+  <div data-band="mid" class="absolute inset-0 opacity-0"></div>
+  <div data-band="high" class="absolute inset-0 opacity-0"></div>
+</div>
+
+<div id="ui" class="transition-opacity duration-500">
+  <!-- Source card -->
+  <section class="fixed top-4 left-4 w-[22rem] max-w-[calc(100%-2rem)] rounded-2xl bg-zinc-900/80 backdrop-blur border border-white/10 p-4 shadow-2xl">
+    <div class="flex items-center justify-between">
+      <h1 class="font-bold tracking-wide text-lg">d<span class="text-green-400">player</span></h1>
+      <button id="srcToggle" class="btn !py-0.5" title="Collapse">–</button>
+    </div>
+    <div id="srcBody" class="space-y-3 mt-3">
+      <label id="drop" class="block border-2 border-dashed border-white/15 rounded-xl p-4 text-center text-sm cursor-pointer hover:border-green-400/60 transition">
+        Drop an audio file here or <u>browse</u>
+        <input id="file" type="file" accept="audio/*,video/*" class="hidden">
+      </label>
+      <div class="flex gap-2">
+        <input id="ytUrl" placeholder="YouTube URL, ID or embed code" class="flex-1 min-w-0 bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-green-400">
+        <button id="ytLoad" class="btn">Load</button>
+      </div>
+      <div class="grid grid-cols-3 gap-2">
+        <button id="capBtn" class="btn" title="Capture this tab's audio (needed for YouTube)">Tab audio</button>
+        <button id="micBtn" class="btn" title="Use microphone / line-in">Mic</button>
+        <button id="demoBtn" class="btn" title="Built-in synth beat for testing">Demo beat</button>
+      </div>
+      <p id="status" class="text-xs text-zinc-400 leading-relaxed"></p>
+    </div>
+  </section>
+
+  <!-- Player bar -->
+  <div class="fixed bottom-4 left-1/2 -translate-x-1/2 w-[min(56rem,calc(100%-2rem))] rounded-2xl bg-zinc-900/80 backdrop-blur border border-white/10 px-4 py-3 flex items-center gap-3 shadow-2xl">
+    <button id="playBtn" class="w-10 h-10 shrink-0 rounded-full bg-green-500 hover:bg-green-400 text-black font-bold grid place-items-center">▶</button>
+    <div class="flex-1 min-w-0">
+      <div id="title" class="text-sm truncate">No source</div>
+      <div class="flex items-center gap-2 text-xs text-zinc-400">
+        <span id="tCur" class="tabular-nums">0:00</span>
+        <input id="seek" type="range" min="0" max="1000" value="0" class="flex-1">
+        <span id="tDur" class="tabular-nums">0:00</span>
+      </div>
+    </div>
+    <span class="text-sm">🔊</span>
+    <input id="vol" type="range" min="0" max="1" step="0.01" value="0.8" class="w-24">
+    <button id="fsBtn" class="btn" title="Fullscreen (F)">⛶</button>
+    <button id="cfgBtn" class="btn" title="Config (C)">⚙</button>
+  </div>
+</div>
+
+<!-- Config panel -->
+<aside id="panel" class="fixed top-0 right-0 h-full w-80 bg-zinc-950/90 backdrop-blur border-l border-white/10 translate-x-full transition-transform duration-300 overflow-y-auto">
+  <div class="sticky top-0 z-10 bg-zinc-950/95 p-4 flex justify-between items-center border-b border-white/10">
+    <h2 class="font-semibold">Effects config</h2>
+    <div class="flex gap-2">
+      <button id="resetCfg" class="btn">Reset</button>
+      <button id="closeCfg" class="btn">✕</button>
+    </div>
+  </div>
+  <div class="p-4 space-y-2 border-b border-white/10">
+    <div class="text-xs font-semibold text-zinc-400 uppercase tracking-wider">Live levels (marker = trigger point)</div>
+    <div id="meters" class="space-y-2"></div>
+  </div>
+  <div id="cfgBody" class="p-2"></div>
+  <p class="p-4 text-xs text-zinc-500">Shortcuts: Space play/pause · C config · H hide UI · F fullscreen. Settings are saved automatically.</p>
+</aside>
+
+<script>
+// ---------------------------------------------------------------- config
+const DEFAULTS = {
+  'look.brightness': 1, 'look.saturation': 1, 'look.glow': 0.6, 'look.glowSize': 12, 'look.trail': 0,
+  'color.scheme': 'classic', 'color.mono': '#22c55e', 'color.hueShift': 0, 'color.cycle': 0,
+  'layout.width': 0.9, 'layout.height': 0.55, 'layout.base': 0.8, 'layout.mirror': false, 'layout.reflect': true,
+  'led.on': true, 'led.cols': 32, 'led.rows': 18, 'led.gap': 3, 'led.ghost': 0.1, 'led.peaks': true, 'led.peakFall': 0.5, 'led.peakColor': '#ff1e1e',
+  'bars.on': false, 'bars.count': 64, 'bars.gap': 0.25, 'bars.round': true,
+  'line.on': false, 'line.points': 96, 'line.width': 3, 'line.fill': true,
+  'wave.on': false, 'wave.width': 2, 'wave.amp': 1, 'wave.y': 0.3, 'wave.color': '#ffffff',
+  'radial.on': false, 'radial.count': 120, 'radial.radius': 0.15, 'radial.length': 0.22, 'radial.pulse': 0.3, 'radial.y': 0.45,
+  'part.on': true, 'part.amount': 30, 'part.size': 3, 'part.speed': 1, 'part.origin': 'floor', 'part.bands': 'kick',
+  'audio.smoothing': 0.7, 'audio.gain': 1, 'audio.contrast': 1.6, 'audio.tilt': 0.4, 'audio.minHz': 30, 'audio.maxHz': 16000,
+  'flash.on': true, 'flash.style': 'edges', 'flash.master': 1, 'flash.decay': 0.88, 'flash.pulse': true, 'flash.pulseAmt': 0.03,
+  'kick.on': true, 'kick.color': '#ff2a2a', 'kick.amt': 0.55, 'kick.thr': 1.4, 'kick.lo': 40, 'kick.hi': 120, 'kick.cool': 200,
+  'mid.on': true, 'mid.color': '#ffb000', 'mid.amt': 0.35, 'mid.thr': 1.35, 'mid.lo': 250, 'mid.hi': 2000, 'mid.cool': 250,
+  'high.on': false, 'high.color': '#38bdf8', 'high.amt': 0.25, 'high.thr': 1.6, 'high.lo': 6000, 'high.hi': 14000, 'high.cool': 100,
+  'bg.color': '#000000', 'bg.videoOpacity': 0.45, 'bg.videoBlur': 0,
+  'ui.autoHide': true,
+};
+
+const SCHEMES = ['classic', 'spectrum', 'fire', 'ice', 'neon', 'mono'];
+const band = (k, name) => [name, [
+  [k + '.on', 'toggle', 'Enabled'],
+  [k + '.color', 'color', 'Flash color'],
+  [k + '.amt', 'range', 'Flash strength', 0, 1, 0.01],
+  [k + '.thr', 'range', 'Sensitivity threshold (lower = more hits)', 1.05, 3, 0.01],
+  [k + '.lo', 'range', 'Low Hz', 20, 12000, 10],
+  [k + '.hi', 'range', 'High Hz', 40, 16000, 10],
+  [k + '.cool', 'range', 'Min gap between hits (ms)', 40, 800, 10],
+]];
+const SCHEMA = [
+  ['Look & color', [
+    ['look.brightness', 'range', 'Brightness', 0.2, 2, 0.05],
+    ['look.saturation', 'range', 'Saturation', 0, 2, 0.05],
+    ['look.glow', 'range', 'Glow', 0, 1, 0.05],
+    ['look.glowSize', 'range', 'Glow size', 2, 40, 1],
+    ['look.trail', 'range', 'Motion trail', 0, 0.95, 0.05],
+    ['color.scheme', 'select', 'Color scheme', SCHEMES],
+    ['color.mono', 'color', 'Mono color'],
+    ['color.hueShift', 'range', 'Hue shift', 0, 360, 1],
+    ['color.cycle', 'range', 'Hue cycle speed', 0, 2, 0.05],
+  ]],
+  ['Layout', [
+    ['layout.width', 'range', 'Width', 0.2, 1, 0.01],
+    ['layout.height', 'range', 'Height', 0.1, 0.9, 0.01],
+    ['layout.base', 'range', 'Baseline position', 0.2, 1, 0.01],
+    ['layout.mirror', 'toggle', 'Mirror (bass in the middle)'],
+    ['layout.reflect', 'toggle', 'Floor reflection'],
+  ]],
+  ['LED blocks', [
+    ['led.on', 'toggle', 'Enabled'],
+    ['led.cols', 'range', 'Columns', 8, 96, 1],
+    ['led.rows', 'range', 'Segments', 4, 40, 1],
+    ['led.gap', 'range', 'Gap', 0, 10, 1],
+    ['led.ghost', 'range', 'Unlit segment glow', 0, 0.5, 0.01],
+    ['led.peaks', 'toggle', 'Peak caps'],
+    ['led.peakFall', 'range', 'Peak fall speed', 0.05, 2, 0.05],
+    ['led.peakColor', 'color', 'Peak color'],
+  ]],
+  ['Bars', [
+    ['bars.on', 'toggle', 'Enabled'],
+    ['bars.count', 'range', 'Count', 8, 256, 1],
+    ['bars.gap', 'range', 'Gap', 0, 0.8, 0.01],
+    ['bars.round', 'toggle', 'Rounded tops'],
+  ]],
+  ['Line', [
+    ['line.on', 'toggle', 'Enabled'],
+    ['line.points', 'range', 'Points', 16, 256, 1],
+    ['line.width', 'range', 'Thickness', 1, 10, 0.5],
+    ['line.fill', 'toggle', 'Fill under line'],
+  ]],
+  ['Waveform', [
+    ['wave.on', 'toggle', 'Enabled'],
+    ['wave.width', 'range', 'Thickness', 1, 8, 0.5],
+    ['wave.amp', 'range', 'Amplitude', 0.2, 3, 0.05],
+    ['wave.y', 'range', 'Vertical position', 0.1, 0.9, 0.01],
+    ['wave.color', 'color', 'Color'],
+  ]],
+  ['Radial', [
+    ['radial.on', 'toggle', 'Enabled'],
+    ['radial.count', 'range', 'Spokes', 16, 256, 2],
+    ['radial.radius', 'range', 'Radius', 0.05, 0.4, 0.01],
+    ['radial.length', 'range', 'Spoke length', 0.05, 0.5, 0.01],
+    ['radial.pulse', 'range', 'Kick pulse', 0, 1, 0.01],
+    ['radial.y', 'range', 'Vertical position', 0.2, 0.8, 0.01],
+  ]],
+  ['Particles', [
+    ['part.on', 'toggle', 'Enabled'],
+    ['part.amount', 'range', 'Amount per hit', 0, 150, 1],
+    ['part.size', 'range', 'Size', 1, 10, 0.5],
+    ['part.speed', 'range', 'Speed', 0.2, 3, 0.05],
+    ['part.origin', 'select', 'Origin', ['floor', 'center']],
+    ['part.bands', 'select', 'Spawn on', ['kick', 'all']],
+  ]],
+  ['Audio analysis', [
+    ['audio.smoothing', 'range', 'Smoothing', 0, 0.95, 0.01],
+    ['audio.gain', 'range', 'Gain (bar height)', 0.2, 3, 0.05],
+    ['audio.contrast', 'range', 'Contrast', 0.5, 3, 0.05],
+    ['audio.tilt', 'range', 'Treble boost', 0, 2, 0.05],
+    ['audio.minHz', 'range', 'Lowest Hz shown', 20, 200, 1],
+    ['audio.maxHz', 'range', 'Highest Hz shown', 4000, 20000, 100],
+  ]],
+  ['Beat flashes', [
+    ['flash.on', 'toggle', 'Screen flashes'],
+    ['flash.style', 'select', 'Flash style', ['edges', 'full', 'center']],
+    ['flash.master', 'range', 'Master intensity', 0, 1.5, 0.01],
+    ['flash.decay', 'range', 'Flash length', 0.7, 0.97, 0.01],
+    ['flash.pulse', 'toggle', 'Zoom pulse on kick'],
+    ['flash.pulseAmt', 'range', 'Zoom pulse amount', 0, 0.15, 0.005],
+  ]],
+  band('kick', 'Band: kick / bass'),
+  band('mid', 'Band: mids / power chords'),
+  band('high', 'Band: hi-hats / cymbals'),
+  ['Background & UI', [
+    ['bg.color', 'color', 'Background color'],
+    ['bg.videoOpacity', 'range', 'YouTube video opacity', 0, 1, 0.01],
+    ['bg.videoBlur', 'range', 'YouTube video blur', 0, 30, 1],
+    ['ui.autoHide', 'toggle', 'Auto-hide UI while playing'],
+  ]],
+];
+
+const STORE = 'dplayer.cfg';
+let cfg = loadCfg();
+function loadCfg() {
+  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) || '{}') }; }
+  catch { return { ...DEFAULTS }; }
+}
+let saveT;
+function saveSoon() { clearTimeout(saveT); saveT = setTimeout(() => localStorage.setItem(STORE, JSON.stringify(cfg)), 300); }
+function set(k, v) { cfg[k] = v; applyCfg(); saveSoon(); }
+
+// ---------------------------------------------------------------- DOM
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+const glowCv = $('glow'), gctx = glowCv.getContext('2d');
+const stage = $('stage'), ytWrap = $('yt-wrap'), ui = $('ui'), panel = $('panel');
+const BANDS = ['kick', 'mid', 'high'];
+const BAND_NAMES = { kick: 'Kick / bass', mid: 'Mids / chords', high: 'Hi-hats' };
+const flashEl = {};
+document.querySelectorAll('#flashes [data-band]').forEach(el => flashEl[el.dataset.band] = el);
+
+function status(msg, err) {
+  const s = $('status'); s.textContent = msg;
+  s.className = 'text-xs leading-relaxed ' + (err ? 'text-red-400' : 'text-zinc-400');
+}
+
+// ---------------------------------------------------------------- canvas sizing
+let W = 0, H = 0, dpr = 1;
+function resize() {
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  W = cv.width = Math.round(innerWidth * dpr);
+  H = cv.height = Math.round(innerHeight * dpr);
+  glowCv.width = W >> 1; glowCv.height = H >> 1;
+}
+addEventListener('resize', resize); resize();
+
+// ---------------------------------------------------------------- audio graph
+let actx = null, analyser = null, detAn = null, inputNode = null, elSrc = null, stream = null;
+let freq = new Uint8Array(2048), timeD = new Uint8Array(4096).fill(128), detData = new Uint8Array(1024);
+const audio = new Audio();
+let transport = 'none'; // file | yt | demo | none
+
+function ensureAudio() {
+  if (!actx) {
+    actx = new AudioContext();
+    analyser = actx.createAnalyser();
+    analyser.fftSize = 4096; analyser.minDecibels = -90; analyser.maxDecibels = -20;
+    analyser.smoothingTimeConstant = cfg['audio.smoothing'];
+    detAn = actx.createAnalyser();
+    detAn.fftSize = 2048; detAn.smoothingTimeConstant = 0.2;
+    freq = new Uint8Array(analyser.frequencyBinCount);
+    timeD = new Uint8Array(analyser.fftSize);
+    detData = new Uint8Array(detAn.frequencyBinCount);
+  }
+  if (actx.state === 'suspended') actx.resume();
+}
+function setInput(node, toSpeakers) {
+  if (inputNode) { try { inputNode.disconnect(); } catch {} }
+  inputNode = node;
+  node.connect(analyser); node.connect(detAn);
+  if (toSpeakers) node.connect(actx.destination);
+}
+function stopStream() {
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  $('capBtn').classList.remove('active'); $('micBtn').classList.remove('active');
+}
+function stopTransport() {
+  audio.pause();
+  if (ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo();
+  stopDemo();
+}
+const vol = () => +$('vol').value;
+
+// ---- file
+function loadFile(f) {
+  if (!f) return;
+  ensureAudio(); stopTransport(); stopStream();
+  ytWrap.classList.add('hidden');
+  if (audio.src.startsWith('blob:')) URL.revokeObjectURL(audio.src);
+  audio.src = URL.createObjectURL(f);
+  audio.volume = vol();
+  if (!elSrc) elSrc = actx.createMediaElementSource(audio);
+  setInput(elSrc, true);
+  transport = 'file';
+  $('title').textContent = f.name;
+  audio.play().catch(() => {});
+  status('Playing local file.');
+}
+audio.addEventListener('error', () => status('This file format cannot be played by the browser.', true));
+
+// ---- YouTube
+let ytPlayer = null, ytApi = null;
+function loadYTApi() {
+  if (!ytApi) ytApi = new Promise((res, rej) => {
+    if (window.YT && YT.Player) return res();
+    window.onYouTubeIframeAPIReady = res;
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    s.onerror = () => rej(new Error('Could not load the YouTube API (offline?)'));
+    document.head.appendChild(s);
+  });
+  return ytApi;
+}
+function parseYT(input) {
+  input = (input || '').trim();
+  const src = input.match(/src=["']([^"']+)["']/); if (src) input = src[1];
+  const m = input.match(/(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([\w-]{11})/);
+  if (m) return m[1];
+  return /^[\w-]{11}$/.test(input) ? input : null;
+}
+const YT_ERR = {
+  2: 'Invalid video id.', 5: 'HTML5 player error.', 100: 'Video not found or private.',
+  101: 'The owner does not allow embedding this video.', 150: 'The owner does not allow embedding this video.',
+  153: 'YouTube refused the embed because the page was opened from file://. Open a terminal in the dplayer folder, run "python -m http.server 8000", then open http://localhost:8000',
+};
+async function loadYouTube(input) {
+  const id = parseYT(input);
+  if (!id) return status('Could not find a YouTube video id in that text.', true);
+  try { await loadYTApi(); } catch (e) { return status(e.message, true); }
+  ensureAudio(); stopTransport();
+  ytWrap.classList.remove('hidden');
+  transport = 'yt';
+  $('title').textContent = 'YouTube: ' + id;
+  if (ytPlayer && ytPlayer.loadVideoById) { ytPlayer.loadVideoById(id); }
+  else {
+    ytPlayer = new YT.Player('yt-player', {
+      videoId: id,
+      playerVars: { autoplay: 1, controls: 0, rel: 0, playsinline: 1, iv_load_policy: 3, disablekb: 1, modestbranding: 1 },
+      events: {
+        onReady: e => { e.target.setVolume(vol() * 100); e.target.playVideo(); },
+        onError: e => status('YouTube error ' + e.data + ': ' + (YT_ERR[e.data] || 'unknown'), true),
+        onStateChange: () => {
+          const t = ytPlayer.getVideoData && ytPlayer.getVideoData().title;
+          if (t) $('title').textContent = t;
+        },
+      },
+    });
+  }
+  status(stream
+    ? 'YouTube loaded. Tab audio is already connected.'
+    : 'YouTube loaded. Click "Tab audio" and share THIS tab with "Also share tab audio" turned on. The effects need that to hear the video.');
+}
+
+// ---- tab capture / mic
+async function captureTab() {
+  ensureAudio();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia)
+    return status('This browser cannot capture tab audio. Use Chrome or Edge.', true);
+  try {
+    const s = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      preferCurrentTab: true, selfBrowserSurface: 'include', systemAudio: 'include', surfaceSwitching: 'exclude',
+    });
+    if (!s.getAudioTracks().length) {
+      s.getTracks().forEach(t => t.stop());
+      return status('No audio was shared. Choose this tab and turn on "Also share tab audio".', true);
+    }
+    stopStream(); stream = s;
+    s.getVideoTracks().forEach(t => t.stop()); // we only need the sound
+    s.getAudioTracks()[0].onended = () => { status('Tab audio capture ended.'); $('capBtn').classList.remove('active'); };
+    setInput(actx.createMediaStreamSource(s), false); // not routed to speakers: tab already plays it
+    $('capBtn').classList.add('active');
+    status('Tab audio connected. Effects now follow what this tab plays.');
+  } catch (e) { status('Capture cancelled: ' + e.message, true); }
+}
+async function useMic() {
+  ensureAudio();
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    stopStream(); stream = s;
+    setInput(actx.createMediaStreamSource(s), false);
+    $('micBtn').classList.add('active');
+    status('Microphone connected.');
+  } catch (e) { status('Microphone blocked: ' + e.message, true); }
+}
+
+// ---- demo synth (for testing without any source)
+let demo = null, noiseBuf = null;
+function adsr(g, t, peak, att, dec) {
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + att);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + att + dec);
+}
+function startDemo() {
+  ensureAudio(); stopTransport(); stopStream();
+  ytWrap.classList.add('hidden');
+  const out = actx.createGain(); out.gain.value = vol();
+  setInput(out, true);
+  if (!noiseBuf) {
+    noiseBuf = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const kick = t => {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.setValueAtTime(160, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.12);
+    adsr(g, t, 1, 0.003, 0.35); o.connect(g).connect(out); o.start(t); o.stop(t + 0.45);
+  };
+  const noise = (t, type, f, peak, dec) => {
+    const s = actx.createBufferSource(), bq = actx.createBiquadFilter(), g = actx.createGain();
+    s.buffer = noiseBuf; bq.type = type; bq.frequency.value = f;
+    adsr(g, t, peak, 0.002, dec); s.connect(bq).connect(g).connect(out); s.start(t, Math.random() * 0.5); s.stop(t + dec + 0.05);
+  };
+  const chord = (f, t, dur) => {
+    const lp = actx.createBiquadFilter(), g = actx.createGain();
+    lp.type = 'lowpass'; lp.frequency.value = 2200; adsr(g, t, 0.14, 0.01, dur);
+    lp.connect(g).connect(out);
+    for (const m of [1, 1.5, 2]) {
+      const o = actx.createOscillator(); o.type = 'sawtooth';
+      o.frequency.value = f * m; o.detune.value = (Math.random() - 0.5) * 12;
+      o.connect(lp); o.start(t); o.stop(t + dur + 0.1);
+    }
+  };
+  const roots = [82.41, 82.41, 98.0, 110.0]; // E2 E2 G2 A2 power chords
+  const eighth = 60 / 124 / 2;
+  let next = actx.currentTime + 0.1, step = 0;
+  const tick = () => {
+    while (next < actx.currentTime + 0.25) {
+      const s = step % 32;
+      if (s % 2 === 0) kick(next);
+      if (s % 4 === 2) noise(next, 'bandpass', 1800, 0.6, 0.16);
+      noise(next, 'highpass', 8000, s % 2 ? 0.12 : 0.06, 0.04);
+      if (s % 8 === 0) chord(roots[(step / 8 | 0) % 4], next, eighth * 7);
+      next += eighth; step++;
+    }
+  };
+  tick();
+  demo = { out, timer: setInterval(tick, 50), start: actx.currentTime };
+  transport = 'demo';
+  $('title').textContent = 'Demo beat (124 BPM)';
+  status('Demo beat playing. Open ⚙ to tweak the effects.');
+}
+function stopDemo() {
+  if (!demo) return;
+  clearInterval(demo.timer);
+  demo.out.gain.setTargetAtTime(0, actx.currentTime, 0.02);
+  const o = demo.out; setTimeout(() => o.disconnect(), 300);
+  demo = null;
+}
+
+// ---- transport controls
+function isPlaying() {
+  if (transport === 'file') return !audio.paused;
+  if (transport === 'yt') return !!(ytPlayer && ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 1);
+  if (transport === 'demo') return !!demo;
+  return !!stream;
+}
+function togglePlay() {
+  ensureAudio();
+  if (transport === 'file') audio.paused ? audio.play() : audio.pause();
+  else if (transport === 'yt' && ytPlayer && ytPlayer.getPlayerState) isPlaying() ? ytPlayer.pauseVideo() : ytPlayer.playVideo();
+  else if (transport === 'demo') demo ? stopDemo() : startDemo();
+  else status('Load a file, paste a YouTube link or start the demo first.');
+}
+function getTimes() {
+  if (transport === 'file') return [audio.currentTime || 0, audio.duration || 0];
+  if (transport === 'yt' && ytPlayer && ytPlayer.getCurrentTime) return [ytPlayer.getCurrentTime() || 0, ytPlayer.getDuration() || 0];
+  if (transport === 'demo' && demo) return [actx.currentTime - demo.start, 0];
+  return [0, 0];
+}
+function seekTo(frac) {
+  const [, dur] = getTimes(); if (!dur) return;
+  if (transport === 'file') audio.currentTime = frac * dur;
+  if (transport === 'yt') ytPlayer.seekTo(frac * dur, true);
+}
+const fmtT = s => { s = Math.max(0, s | 0); return (s / 60 | 0) + ':' + String(s % 60).padStart(2, '0'); };
+
+// ---------------------------------------------------------------- analysis helpers
+const valCache = new Map();
+function spectrum(n, mirror) {
+  const key = n + (mirror ? 'm' : '');
+  if (valCache.has(key)) return valCache.get(key);
+  const m = mirror ? Math.ceil(n / 2) : n;
+  const raw = new Float32Array(m);
+  const binHz = (actx ? actx.sampleRate : 48000) / (analyser ? analyser.fftSize : 4096);
+  const lo = cfg['audio.minHz'], hi = Math.max(lo + 10, cfg['audio.maxHz']), ratio = hi / lo;
+  const g = cfg['audio.gain'], c = cfg['audio.contrast'], tilt = cfg['audio.tilt'];
+  for (let i = 0; i < m; i++) {
+    const f0 = lo * Math.pow(ratio, i / m), f1 = lo * Math.pow(ratio, (i + 1) / m);
+    const b0 = Math.floor(f0 / binHz), b1 = Math.max(b0 + 1, Math.ceil(f1 / binHz));
+    let mx = 0;
+    for (let b = b0; b < b1 && b < freq.length; b++) if (freq[b] > mx) mx = freq[b];
+    raw[i] = Math.pow(mx / 255, c) * g * (1 + tilt * i / m);
+  }
+  let out = raw;
+  if (mirror) {
+    out = new Float32Array(n);
+    const ctr = (n - 1) / 2;
+    for (let i = 0; i < n; i++) out[i] = raw[Math.min(m - 1, Math.floor(Math.abs(i - ctr)))];
+  }
+  valCache.set(key, out);
+  return out;
+}
+
+// ---- beat detection: energy in each band vs. its recent average
+const det = {}; BANDS.forEach(b => det[b] = { h: [], last: 0, e: 0, avg: 0 });
+const lvl = { kick: 0, mid: 0, high: 0 };
+function detect(now) {
+  detAn.getByteFrequencyData(detData);
+  const binHz = actx.sampleRate / detAn.fftSize;
+  for (const b of BANDS) {
+    const d = det[b];
+    const lo = Math.min(cfg[b + '.lo'], cfg[b + '.hi'] - 10);
+    const b0 = Math.max(1, Math.floor(lo / binHz)), b1 = Math.max(b0 + 1, Math.ceil(cfg[b + '.hi'] / binHz));
+    let s = 0;
+    for (let i = b0; i < b1 && i < detData.length; i++) s += detData[i];
+    const e = s / ((b1 - b0) * 255);
+    const avg = d.h.length ? d.h.reduce((a, v) => a + v, 0) / d.h.length : e;
+    d.e = e; d.avg = avg;
+    d.h.push(e); if (d.h.length > 50) d.h.shift();
+    const thr = cfg[b + '.thr'];
+    if (cfg[b + '.on'] && e > avg * thr && e > 0.06 && now - d.last > cfg[b + '.cool']) {
+      d.last = now;
+      trigger(b, Math.min(1, ((e / Math.max(avg, 1e-3)) - 1) / (thr - 1) * 0.6 + 0.4));
+    }
+  }
+}
+function trigger(b, strength) {
+  lvl[b] = Math.max(lvl[b], strength);
+  if (cfg['part.on'] && (cfg['part.bands'] === 'all' || b === 'kick')) spawn(cfg[b + '.color'], Math.round(cfg['part.amount'] * strength));
+}
+
+// ---------------------------------------------------------------- colors
+let hueTime = 0;
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+function colorFor(xf, yf) {
+  const shift = cfg['color.hueShift'] + hueTime;
+  let h, l = 50;
+  switch (cfg['color.scheme']) {
+    case 'mono': return cfg['color.mono'];
+    case 'spectrum': h = xf * 300; break;
+    case 'fire': h = yf * 55; l = 42 + yf * 18; break;
+    case 'ice': h = 200 - yf * 30; l = 45 + yf * 30; break;
+    case 'neon': h = 280 + xf * 100; l = 55; break;
+    default: h = 120 * (1 - clamp((yf - 0.4) / 0.55)); // classic green → yellow → red
+  }
+  return `hsl(${Math.round(h + shift) % 360} 100% ${l}%)`;
+}
+
+// ---------------------------------------------------------------- renderers
+let peaks = new Float32Array(0), dt = 0.016;
+
+function drawLED(A, main) {
+  const cols = cfg['led.cols'] | 0, rows = cfg['led.rows'] | 0, gap = cfg['led.gap'] * dpr;
+  const v = spectrum(cols, cfg['layout.mirror']);
+  if (peaks.length !== cols) peaks = new Float32Array(cols);
+  const cw = (A.w - gap * (cols - 1)) / cols, rh = (A.h - gap * (rows - 1)) / rows;
+  const ghost = cfg['led.ghost'];
+  for (let c = 0; c < cols; c++) {
+    const x = A.x + c * (cw + gap), val = Math.min(1, v[c]), lit = val * rows;
+    if (main) peaks[c] = Math.max(val, peaks[c] - cfg['led.peakFall'] * dt);
+    for (let r = 0; r < rows; r++) {
+      const a = r < Math.floor(lit) ? 1 : r < lit ? lit - r : 0;
+      const alpha = Math.max(ghost, a);
+      if (alpha <= 0.001) continue;
+      ctx.globalAlpha = alpha * A.alpha;
+      ctx.fillStyle = colorFor(c / (cols - 1 || 1), r / (rows - 1 || 1));
+      ctx.fillRect(x, A.base - (r + 1) * rh - r * gap, cw, rh);
+    }
+    if (cfg['led.peaks'] && peaks[c] > 0.02) {
+      const r = Math.min(rows - 1, Math.floor(peaks[c] * rows));
+      ctx.globalAlpha = A.alpha;
+      ctx.fillStyle = cfg['led.peakColor'];
+      ctx.fillRect(x, A.base - (r + 1) * rh - r * gap, cw, rh);
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function classicGrad(A) {
+  const g = ctx.createLinearGradient(0, A.base, 0, A.base - A.h);
+  [[0, 0], [0.4, 0], [0.675, 0.5], [1, 1]].forEach(([s, y]) => g.addColorStop(s, colorFor(0, 0.4 + y * 0.55)));
+  return g;
+}
+
+function drawBars(A) {
+  const n = cfg['bars.count'] | 0, v = spectrum(n, cfg['layout.mirror']);
+  const gap = A.w / n * cfg['bars.gap'], bw = (A.w - gap * (n - 1)) / n;
+  const grad = cfg['color.scheme'] === 'classic' ? classicGrad(A) : null;
+  ctx.globalAlpha = A.alpha;
+  for (let i = 0; i < n; i++) {
+    const h = Math.min(1, v[i]) * A.h; if (h < 1) continue;
+    const x = A.x + i * (bw + gap);
+    ctx.fillStyle = grad || colorFor(i / (n - 1), v[i]);
+    ctx.beginPath();
+    if (cfg['bars.round'] && ctx.roundRect) ctx.roundRect(x, A.base - h, bw, h, [Math.min(bw / 2, h), Math.min(bw / 2, h), 0, 0]);
+    else ctx.rect(x, A.base - h, bw, h);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawLine(A) {
+  const n = cfg['line.points'] | 0, v = spectrum(n, cfg['layout.mirror']);
+  const px = i => A.x + i / (n - 1) * A.w, py = i => A.base - Math.min(1, v[i]) * A.h;
+  const path = () => {
+    ctx.beginPath(); ctx.moveTo(px(0), py(0));
+    for (let i = 1; i < n; i++) ctx.quadraticCurveTo(px(i - 1), py(i - 1), (px(i - 1) + px(i)) / 2, (py(i - 1) + py(i)) / 2);
+    ctx.lineTo(px(n - 1), py(n - 1));
+  };
+  let style;
+  if (cfg['color.scheme'] === 'classic') style = classicGrad(A);
+  else { style = ctx.createLinearGradient(A.x, 0, A.x + A.w, 0); for (let s = 0; s <= 6; s++) style.addColorStop(s / 6, colorFor(s / 6, 0.8)); }
+  if (cfg['line.fill']) {
+    path(); ctx.lineTo(A.x + A.w, A.base); ctx.lineTo(A.x, A.base); ctx.closePath();
+    ctx.globalAlpha = 0.25 * A.alpha; ctx.fillStyle = style; ctx.fill();
+  }
+  path(); ctx.globalAlpha = A.alpha;
+  ctx.strokeStyle = style; ctx.lineWidth = cfg['line.width'] * dpr; ctx.lineJoin = 'round'; ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+function drawWave() {
+  const cy = H * cfg['wave.y'], amp = H * 0.3 * cfg['wave.amp'];
+  const len = timeD.length, pts = Math.min(len, Math.round(W / (2 * dpr)) * 2), step = len / pts;
+  ctx.beginPath();
+  for (let i = 0; i < pts; i++) {
+    const x = i / (pts - 1) * W, y = cy + ((timeD[Math.floor(i * step)] - 128) / 128) * amp;
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  }
+  ctx.strokeStyle = cfg['wave.color']; ctx.lineWidth = cfg['wave.width'] * dpr; ctx.lineJoin = 'round';
+  ctx.stroke();
+}
+
+function drawRadial() {
+  const n = cfg['radial.count'] | 0, half = Math.ceil(n / 2), raw = spectrum(half, false);
+  const S = Math.min(W, H), cx = W / 2, cy = H * cfg['radial.y'];
+  const r0 = S * cfg['radial.radius'] * (1 + lvl.kick * cfg['radial.pulse']), len = S * cfg['radial.length'];
+  ctx.lineWidth = Math.max(1, 2 * Math.PI * r0 / n * 0.6); ctx.lineCap = 'round';
+  for (let i = 0; i < n; i++) {
+    const k = i < half ? i : n - 1 - i, v = Math.min(1, raw[k]);
+    const a = -Math.PI / 2 + i / n * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+    ctx.strokeStyle = colorFor(k / (half - 1 || 1), v);
+    ctx.beginPath(); ctx.moveTo(cx + ca * r0, cy + sa * r0);
+    ctx.lineTo(cx + ca * (r0 + 2 * dpr + v * len), cy + sa * (r0 + 2 * dpr + v * len)); ctx.stroke();
+  }
+  ctx.globalAlpha = 0.3 + 0.7 * lvl.kick;
+  ctx.strokeStyle = cfg['kick.color']; ctx.lineWidth = 2 * dpr;
+  ctx.beginPath(); ctx.arc(cx, cy, r0 * 0.92, 0, Math.PI * 2); ctx.stroke();
+  ctx.globalAlpha = 1; ctx.lineCap = 'butt';
+}
+
+const parts = [];
+function spawn(color, n) {
+  const sp = cfg['part.speed'] * dpr, floor = cfg['part.origin'] === 'floor';
+  for (let i = 0; i < n && parts.length < 2000; i++) {
+    let x, y, vx, vy;
+    if (floor) {
+      x = W * (0.5 - cfg['layout.width'] / 2 + Math.random() * cfg['layout.width']); y = H * cfg['layout.base'];
+      vx = (Math.random() - 0.5) * 160 * sp; vy = -(250 + Math.random() * 550) * sp;
+    } else {
+      x = W / 2; y = H / 2;
+      const a = Math.random() * Math.PI * 2, s = (150 + Math.random() * 500) * sp;
+      vx = Math.cos(a) * s; vy = Math.sin(a) * s;
+    }
+    parts.push({ x, y, vx, vy, life: 1, decay: 0.5 + Math.random() * 0.8, size: (0.5 + Math.random()) * cfg['part.size'] * dpr, color });
+  }
+}
+function drawParticles() {
+  if (!cfg['part.on']) { parts.length = 0; return; }
+  const grav = cfg['part.origin'] === 'floor' ? 400 * dpr : 0, damp = Math.pow(0.985, dt * 60);
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i];
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= damp; p.vy = p.vy * damp + grav * dt;
+    p.life -= p.decay * dt;
+    if (p.life <= 0) { parts[i] = parts[parts.length - 1]; parts.pop(); continue; }
+    ctx.globalAlpha = p.life; ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------------------------------------------------------------- main loop
+let lastT = performance.now(), uiT = 0;
+function frame(t) {
+  requestAnimationFrame(frame);
+  dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
+  hueTime = (hueTime + dt * cfg['color.cycle'] * 60) % 360;
+
+  if (analyser) { analyser.getByteFrequencyData(freq); analyser.getByteTimeDomainData(timeD); detect(t); }
+  valCache.clear();
+  const k = Math.pow(cfg['flash.decay'], dt * 60);
+  BANDS.forEach(b => lvl[b] *= k);
+
+  // clear (or fade for motion trail)
+  const trail = cfg['look.trail'];
+  if (trail > 0) {
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = `rgba(0,0,0,${1 - trail})`; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'source-over';
+  } else ctx.clearRect(0, 0, W, H);
+
+  const w = W * cfg['layout.width'];
+  const A = { x: (W - w) / 2, w, base: H * cfg['layout.base'], h: H * cfg['layout.height'], alpha: 1 };
+  const layers = [];
+  if (cfg['line.on']) layers.push(drawLine);
+  if (cfg['bars.on']) layers.push(drawBars);
+  if (cfg['led.on']) layers.push(drawLED);
+
+  if (cfg['layout.reflect'] && layers.length) {
+    ctx.save();
+    ctx.translate(0, A.base + 4 * dpr); ctx.scale(1, -0.35); ctx.translate(0, -A.base);
+    const R = { ...A, alpha: 0.18 };
+    layers.forEach(fn => fn(R, false));
+    ctx.restore();
+  }
+  layers.forEach(fn => fn(A, true));
+  if (cfg['radial.on']) drawRadial();
+  if (cfg['wave.on']) drawWave();
+  drawParticles();
+
+  if (cfg['look.glow'] > 0) { gctx.clearRect(0, 0, glowCv.width, glowCv.height); gctx.drawImage(cv, 0, 0, glowCv.width, glowCv.height); }
+
+  // flashes + pulse
+  for (const b of BANDS) flashEl[b].style.opacity = cfg['flash.on'] ? (lvl[b] * cfg[b + '.amt'] * cfg['flash.master']).toFixed(3) : 0;
+  stage.style.transform = cfg['flash.pulse'] ? `scale(${1 + lvl.kick * cfg['flash.pulseAmt']})` : '';
+
+  if (t - uiT > 100) { uiT = t; updateUI(); }
+}
+
+const meterEls = {};
+function updateUI() {
+  const [cur, dur] = getTimes();
+  $('tCur').textContent = fmtT(cur);
+  $('tDur').textContent = dur ? fmtT(dur) : (transport === 'demo' ? '∞' : '0:00');
+  if (!seeking) $('seek').value = dur ? (cur / dur) * 1000 : 0;
+  $('playBtn').textContent = isPlaying() ? '❚❚' : '▶';
+  if (panelOpen) for (const b of BANDS) {
+    const d = det[b], m = meterEls[b];
+    m.fill.style.width = clamp(d.e) * 100 + '%';
+    m.mark.style.left = clamp(d.avg * cfg[b + '.thr']) * 100 + '%';
+    m.val.textContent = (d.e * 100).toFixed(0);
+  }
+}
+
+// ---------------------------------------------------------------- apply config
+function applyCfg() {
+  stage.style.filter = `brightness(${cfg['look.brightness']}) saturate(${cfg['look.saturation']})`;
+  glowCv.style.filter = `blur(${cfg['look.glowSize']}px)`;
+  glowCv.style.opacity = cfg['look.glow'];
+  glowCv.style.display = cfg['look.glow'] > 0 ? '' : 'none';
+  document.body.style.background = cfg['bg.color'];
+  ytWrap.style.opacity = cfg['bg.videoOpacity'];
+  ytWrap.style.filter = cfg['bg.videoBlur'] ? `blur(${cfg['bg.videoBlur']}px)` : '';
+  if (analyser) analyser.smoothingTimeConstant = cfg['audio.smoothing'];
+  for (const b of BANDS) {
+    const c = cfg[b + '.color'], st = cfg['flash.style'];
+    flashEl[b].style.background =
+      st === 'full' ? c :
+      st === 'edges' ? `radial-gradient(ellipse at center, transparent 30%, ${c} 100%)` :
+      `radial-gradient(circle at 50% ${cfg['layout.base'] * 100}%, ${c} 0%, transparent 65%)`;
+    if (meterEls[b]) meterEls[b].fill.style.background = c;
+  }
+}
+
+// ---------------------------------------------------------------- panel
+const openSections = new Set(['Look & color', 'LED blocks', 'Beat flashes']);
+function buildPanel() {
+  const body = $('cfgBody'); body.innerHTML = '';
+  for (const [title, ctrls] of SCHEMA) {
+    const d = document.createElement('details');
+    d.className = 'group border-b border-white/5';
+    d.open = openSections.has(title);
+    d.ontoggle = () => d.open ? openSections.add(title) : openSections.delete(title);
+    d.innerHTML = `<summary class="cursor-pointer px-2 py-3 text-sm font-semibold flex justify-between items-center list-none">${title}<span class="text-zinc-500 transition group-open:rotate-90">›</span></summary><div class="px-2 pb-4 space-y-3"></div>`;
+    const box = d.lastElementChild;
+    for (const [key, type, label, a, b, c] of ctrls) {
+      const row = document.createElement('label');
+      row.className = 'flex items-center gap-2 text-xs';
+      if (type === 'toggle') {
+        row.innerHTML = `<span class="flex-1">${label}</span><input type="checkbox" class="w-4 h-4 accent-green-500">`;
+        const i = row.querySelector('input'); i.checked = !!cfg[key]; i.onchange = () => set(key, i.checked);
+      } else if (type === 'range') {
+        row.className = 'block text-xs';
+        row.innerHTML = `<div class="flex justify-between mb-1"><span>${label}</span><span class="tabular-nums text-zinc-400"></span></div><input type="range" class="w-full">`;
+        const i = row.querySelector('input'), out = row.querySelector('.tabular-nums');
+        const dec = (String(c).split('.')[1] || '').length, fmt = v => (+v).toFixed(dec);
+        Object.assign(i, { min: a, max: b, step: c }); i.value = cfg[key]; out.textContent = fmt(cfg[key]);
+        i.oninput = () => { set(key, +i.value); out.textContent = fmt(i.value); };
+      } else if (type === 'color') {
+        row.innerHTML = `<span class="flex-1">${label}</span><input type="color" class="w-9 h-6 bg-transparent cursor-pointer">`;
+        const i = row.querySelector('input'); i.value = cfg[key]; i.oninput = () => set(key, i.value);
+      } else if (type === 'select') {
+        row.innerHTML = `<span class="flex-1">${label}</span><select class="bg-zinc-800 border border-white/10 rounded px-2 py-1">${a.map(o => `<option>${o}</option>`).join('')}</select>`;
+        const i = row.querySelector('select'); i.value = cfg[key]; i.onchange = () => set(key, i.value);
+      }
+      box.appendChild(row);
+    }
+    body.appendChild(d);
+  }
+}
+function buildMeters() {
+  const box = $('meters');
+  for (const b of BANDS) {
+    const row = document.createElement('div');
+    row.className = 'text-xs';
+    row.innerHTML = `<div class="flex justify-between mb-1"><span>${BAND_NAMES[b]}</span><span class="tabular-nums text-zinc-500"></span></div>
+      <div class="relative h-2 bg-white/10 rounded"><div class="absolute inset-y-0 left-0 rounded"></div><div class="absolute -top-0.5 -bottom-0.5 w-0.5 bg-white"></div></div>`;
+    const bar = row.lastElementChild;
+    meterEls[b] = { fill: bar.children[0], mark: bar.children[1], val: row.querySelector('.tabular-nums') };
+    box.appendChild(row);
+  }
+}
+let panelOpen = false;
+function togglePanel(force) {
+  panelOpen = force ?? !panelOpen;
+  panel.classList.toggle('translate-x-full', !panelOpen);
+  showUI();
+}
+
+// ---------------------------------------------------------------- UI wiring
+$('file').onchange = e => loadFile(e.target.files[0]);
+addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('border-green-400'); });
+addEventListener('dragleave', () => $('drop').classList.remove('border-green-400'));
+addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('border-green-400'); loadFile(e.dataTransfer.files[0]); });
+$('ytLoad').onclick = () => loadYouTube($('ytUrl').value);
+$('ytUrl').onkeydown = e => { if (e.key === 'Enter') loadYouTube($('ytUrl').value); };
+$('capBtn').onclick = captureTab;
+$('micBtn').onclick = useMic;
+$('demoBtn').onclick = () => demo ? (stopDemo(), status('Demo stopped.')) : startDemo();
+$('playBtn').onclick = togglePlay;
+let seeking = false;
+$('seek').oninput = () => seeking = true;
+$('seek').onchange = e => { seekTo(e.target.value / 1000); seeking = false; };
+$('vol').oninput = () => {
+  const v = vol(); audio.volume = v;
+  if (ytPlayer && ytPlayer.setVolume) ytPlayer.setVolume(v * 100);
+  if (demo) demo.out.gain.value = v;
+};
+$('fsBtn').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+$('cfgBtn').onclick = () => togglePanel();
+$('closeCfg').onclick = () => togglePanel(false);
+$('resetCfg').onclick = () => { cfg = { ...DEFAULTS }; saveSoon(); buildPanel(); applyCfg(); };
+$('srcToggle').onclick = () => {
+  const hidden = $('srcBody').classList.toggle('hidden');
+  $('srcToggle').textContent = hidden ? '+' : '–';
+};
+
+// auto-hide UI
+let idleT, manualHide = false;
+function showUI() {
+  ui.style.opacity = manualHide ? 0 : 1;
+  ui.style.pointerEvents = manualHide ? 'none' : '';
+  document.body.classList.remove('hide-cursor');
+  clearTimeout(idleT);
+  idleT = setTimeout(() => {
+    if (cfg['ui.autoHide'] && isPlaying() && !panelOpen && !ui.matches(':hover') && document.activeElement !== $('ytUrl')) {
+      ui.style.opacity = 0; document.body.classList.add('hide-cursor');
+    }
+  }, 2500);
+}
+addEventListener('mousemove', showUI);
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+  if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+  else if (e.key === 'c' || e.key === 'C') togglePanel();
+  else if (e.key === 'h' || e.key === 'H') { manualHide = !manualHide; showUI(); }
+  else if (e.key === 'f' || e.key === 'F') $('fsBtn').click();
+});
+
+// ---------------------------------------------------------------- go
+// URL options: ?cfg={"led.on":false,...} overrides settings for this visit (not saved),
+// ?demo starts the demo beat, ?panel opens the config panel.
+const params = new URLSearchParams(location.search);
+if (params.has('cfg')) { try { cfg = { ...cfg, ...JSON.parse(params.get('cfg')) }; } catch { console.warn('Bad cfg param'); } }
+buildMeters();
+buildPanel();
+applyCfg();
+status('Load a file, paste a YouTube link or try "Demo beat".');
+if (params.has('demo')) startDemo();
+if (params.has('panel')) togglePanel(true);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
