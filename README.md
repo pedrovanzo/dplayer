@@ -4,6 +4,8 @@ A music player that turns sound into a light show in your browser. It shows equa
 
 > **This is a fun, useless project.** It doesn't solve any problem. I built it because blinking bars that react to music are cool.
 
+**▶ Try it live: https://pedrovanzo.github.io/dplayer/** (or the [demo beat](https://pedrovanzo.github.io/dplayer/?demo))
+
 ![LED equalizer](screenshots/led.png)
 
 ## The idea
@@ -31,7 +33,7 @@ Everything is a single `index.html`. There is no build step and nothing to insta
 
 ## How to use
 
-1. Open `index.html` in **Chrome or Edge**. Double-clicking the file works.
+1. Open the [live page](https://pedrovanzo.github.io/dplayer/) or a local `index.html` in **Chrome or Edge**. For the local file, double-clicking works.
 2. Pick a source:
    - **Drop an audio file** onto the page, or click *browse*.
    - **Paste a YouTube link**, ID or embed code and click *Load*. Then click **Tab audio**, choose *this tab* and turn on **"Also share tab audio"**. The section below explains why.
@@ -89,7 +91,7 @@ For each band, the page compares the current energy to its average over the last
 
 ## Known limits
 
-- **YouTube error 153:** YouTube can refuse embeds on pages opened from `file://`. If you see this error, start a tiny local server in the folder and open the page from there:
+- **YouTube error 153:** YouTube can refuse embeds on pages opened from `file://`. The [live page](https://pedrovanzo.github.io/dplayer/) doesn't have this problem. Locally, start a tiny server in the folder and open the page from there:
   ```
   python -m http.server 8000
   ```
